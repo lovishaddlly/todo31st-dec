@@ -82,3 +82,8 @@ class TaskUpdateRequest(BaseModel):
     title: str = ""
     description: str | None = None
     deadline_utc: str | None = None
+
+
+class TaskDeleteResponse(BaseModel):
+    deleted: bool
+    task_id: str

@@ -462,6 +462,16 @@ body {
   border-color: var(--accent-hover);
 }
 
+.btn-danger {
+  color: var(--tone-danger-ink);
+  border-color: #fecaca;
+  background: var(--surface);
+}
+
+.btn-danger:hover {
+  background: var(--tone-danger-bg);
+}
+
 .btn-sm {
   padding: 5px 10px;
   font-size: 0.8125rem;

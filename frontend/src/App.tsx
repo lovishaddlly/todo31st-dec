@@ -4,7 +4,9 @@ import {
   ApiRequestError,
   type AuthSession,
   type TaskItem,
+  completeTask,
   createTask,
+  deleteTask,
   fetchNotificationsShell,
   fetchSession,
   fetchTasks,
@@ -453,6 +455,7 @@ function MyTasksScreen({
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [signOutError, setSignOutError] = useState<string>("");
+  const [listActionError, setListActionError] = useState<string>("");
 
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState<string>("");
@@ -577,6 +580,50 @@ function MyTasksScreen({
     }
   };
 
+  const handleCompleteTask = async (taskId: string) => {
+    setListActionError("");
+    try {
+      await completeTask(taskId);
+      if (editingTaskId === taskId) {
+        openCreateForm();
+      }
+      setTaskSuccessMessage("Task completed.");
+      await refreshData();
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        if (err.status === 401) {
+          onSignedOut();
+          return;
+        }
+        setListActionError(err.message);
+      } else {
+        setListActionError("Unable to complete task. Please try again.");
+      }
+    }
+  };
+
+  const handleDeleteTask = async (taskId: string) => {
+    setListActionError("");
+    try {
+      await deleteTask(taskId);
+      if (editingTaskId === taskId) {
+        openCreateForm();
+      }
+      setTaskSuccessMessage("Task deleted.");
+      await refreshData();
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        if (err.status === 401) {
+          onSignedOut();
+          return;
+        }
+        setListActionError(err.message);
+      } else {
+        setListActionError("Unable to delete task. Please try again.");
+      }
+    }
+  };
+
   const handleSignOutClick = async () => {
     setSignOutError("");
     try {
@@ -642,6 +689,11 @@ function MyTasksScreen({
             <div className="panel-head">
               <h2>Tasks</h2>
             </div>
+            {listActionError ? (
+              <div className="feedback" data-feedback="error" role="alert">
+                {listActionError}
+              </div>
+            ) : null}
             <div className="filter-bar" role="group" aria-label="Filter tasks">
               {(["All", "Open", "Overdue", "Completed"] as const).map(
                 (statusOption) => (
@@ -700,17 +752,35 @@ function MyTasksScreen({
                         </span>
                         <div className="task-actions">
                           {task.status !== "Completed" ? (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              data-action="edit"
-                              onClick={() => {
-                                openEditForm(task);
-                              }}
-                            >
-                              Edit
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                data-action="edit"
+                                onClick={() => {
+                                  openEditForm(task);
+                                }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                data-action="complete"
+                                onClick={() => void handleCompleteTask(task.task_id)}
+                              >
+                                Complete
+                              </button>
+                            </>
                           ) : null}
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            data-action="delete"
+                            onClick={() => void handleDeleteTask(task.task_id)}
+                          >
+                            Delete
+                          </button>
                         </div>
                       </div>
                     </li>

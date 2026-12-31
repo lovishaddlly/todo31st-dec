@@ -280,4 +280,147 @@ describe("Authentication and My Tasks shell", () => {
       expect(screen.getByRole("heading", { name: "Sign In" })).toBeInTheDocument();
     });
   });
+
+  it("filters tasks by status, completes an open task, and deletes a task", async () => {
+    const user = userEvent.setup();
+    window.history.pushState({}, "", "/my-tasks");
+    let storedTasks: TaskItem[] = [
+      {
+        task_id: "t-open",
+        owner_account_id: "acc-1",
+        title: "Prepare slides",
+        description: null,
+        deadline_utc: "2026-12-28T11:00:00Z",
+        completed_at: null,
+        status: "Open",
+      },
+      {
+        task_id: "t-overdue",
+        owner_account_id: "acc-1",
+        title: "Send invoice",
+        description: null,
+        deadline_utc: "2026-12-28T09:50:00Z",
+        completed_at: null,
+        status: "Overdue",
+      },
+      {
+        task_id: "t-done",
+        owner_account_id: "acc-1",
+        title: "Book flight",
+        description: null,
+        deadline_utc: "2026-12-28T12:00:00Z",
+        completed_at: "2026-12-28T09:45:00Z",
+        status: "Completed",
+      },
+    ];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      const method = init?.method ?? "GET";
+
+      if (url.endsWith("/api/auth/session")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              account_id: "acc-1",
+              email: "alice@example.test",
+              session_id: "sess-1",
+              expires_at: "2026-12-28T10:00:00Z",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      if (url.includes("/api/tasks?")) {
+        const parsedUrl = new URL(url, "http://localhost");
+        const statusParam = parsedUrl.searchParams.get("status") ?? "All";
+        const filtered =
+          statusParam === "All"
+            ? storedTasks
+            : storedTasks.filter((t) => t.status === statusParam);
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              tasks: filtered,
+              server_time_utc: "2026-12-28T10:00:00Z",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      if (url.endsWith("/api/tasks/t-open/complete") && method === "POST") {
+        storedTasks = storedTasks.map((t) =>
+          t.task_id === "t-open"
+            ? { ...t, completed_at: "2026-12-28T10:00:00Z", status: "Completed" }
+            : t,
+        );
+        const updated = storedTasks.find((t) => t.task_id === "t-open");
+        return Promise.resolve(
+          new Response(JSON.stringify(updated), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      if (url.endsWith("/api/tasks/t-done") && method === "DELETE") {
+        storedTasks = storedTasks.filter((t) => t.task_id !== "t-done");
+        return Promise.resolve(
+          new Response(JSON.stringify({ deleted: true, task_id: "t-done" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      if (url.includes("/api/notifications")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ notifications: [], unread_count: 0 }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("Prepare slides")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Send invoice")).toBeInTheDocument();
+    expect(screen.getByText("Book flight")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Overdue" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Prepare slides")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Send invoice")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await waitFor(() => {
+      expect(screen.getByText("Prepare slides")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Send invoice")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Complete" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Prepare slides")).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Completed" }));
+    await waitFor(() => {
+      expect(screen.getByText("Prepare slides")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Book flight")).toBeInTheDocument();
+
+    const deleteButtons = screen.getAllByRole("button", { name: "Delete" });
+    await user.click(deleteButtons[1]);
+    await waitFor(() => {
+      expect(screen.queryByText("Book flight")).not.toBeInTheDocument();
+    });
+  });
 });
