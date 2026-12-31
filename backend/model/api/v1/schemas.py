@@ -70,3 +70,15 @@ class NotificationListResponse(BaseModel):
 
 class UnreadCountResponse(BaseModel):
     unread_count: int
+
+
+class TaskCreateRequest(BaseModel):
+    title: str = ""
+    description: str | None = None
+    deadline_utc: str | None = None
+
+
+class TaskUpdateRequest(BaseModel):
+    title: str = ""
+    description: str | None = None
+    deadline_utc: str | None = None
