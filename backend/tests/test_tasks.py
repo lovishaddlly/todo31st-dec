@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from backend.config.v1.settings import Settings
 from backend.fastapi_application import create_application
-from backend.model.database.v1.models import Task
+from backend.model.database.v1.models import Notification, Task
 from backend.utils.v1.clocks import AuthClock, BusinessClock
 
 
@@ -260,3 +260,180 @@ def test_completed_task_cannot_be_edited_and_unauthenticated_denied(
             json={"title": "Changed", "deadline_utc": "2026-12-29T12:00:00Z"},
         )
         assert r_edit_completed.status_code == 409
+
+
+def test_status_filtering_and_exact_overdue_boundary(tmp_path: Path) -> None:
+    clock = MutableBusinessClock(datetime(2026, 12, 28, 10, 0, 0, tzinfo=UTC))
+    app = create_application(settings=_make_settings(tmp_path), business_clock=clock)
+    with TestClient(app) as client:
+        headers = _signup_and_signin(client, "alice@example.test", "PilotPass!123")
+
+        r_open = client.post(
+            "/api/tasks",
+            headers=headers,
+            json={"title": "Submit tax form", "deadline_utc": "2026-12-28T10:00:05Z"},
+        )
+        r_later = client.post(
+            "/api/tasks",
+            headers=headers,
+            json={"title": "Prepare slides", "deadline_utc": "2026-12-28T11:00:00Z"},
+        )
+        r_done = client.post(
+            "/api/tasks",
+            headers=headers,
+            json={"title": "Book flight", "deadline_utc": "2026-12-28T12:00:00Z"},
+        )
+        assert r_open.status_code == 201
+        assert r_later.status_code == 201
+        assert r_done.status_code == 201
+
+        done_id = r_done.json()["task_id"]
+        assert (
+            client.post((f"/api/tasks/{done_id}/complete"), headers=headers).status_code
+            == 200
+        )
+
+        # deadline_utc - 1s: still Open
+        clock.advance(4)
+        open_tasks = client.get("/api/tasks?status=Open", headers=headers).json()[
+            "tasks"
+        ]
+        assert [t["title"] for t in open_tasks] == ["Submit tax form", "Prepare slides"]
+        assert (
+            client.get("/api/tasks?status=Overdue", headers=headers).json()["tasks"]
+            == []
+        )
+
+        # exact deadline_utc: transitions to Overdue
+        clock.advance(1)
+        open_at = client.get("/api/tasks?status=Open", headers=headers).json()["tasks"]
+        overdue_at = client.get("/api/tasks?status=Overdue", headers=headers).json()[
+            "tasks"
+        ]
+        completed_at = client.get(
+            "/api/tasks?status=Completed", headers=headers
+        ).json()["tasks"]
+        assert [t["title"] for t in open_at] == ["Prepare slides"]
+        assert [t["title"] for t in overdue_at] == ["Submit tax form"]
+        assert [t["title"] for t in completed_at] == ["Book flight"]
+
+        # deadline_utc + 1s: remains Overdue
+        clock.advance(1)
+        overdue_after = client.get("/api/tasks?status=Overdue", headers=headers).json()[
+            "tasks"
+        ]
+        assert [t["title"] for t in overdue_after] == ["Submit tax form"]
+
+
+def test_complete_and_delete_clear_alerts_and_persist_across_restart(
+    tmp_path: Path,
+) -> None:
+    clock = MutableBusinessClock(datetime(2026, 12, 28, 10, 0, 0, tzinfo=UTC))
+    settings = _make_settings(tmp_path)
+
+    app1 = create_application(settings=settings, business_clock=clock)
+    with TestClient(app1) as client:
+        headers = _signup_and_signin(client, "alice@example.test", "PilotPass!123")
+        t_comp = client.post(
+            "/api/tasks",
+            headers=headers,
+            json={"title": "Pay utility bill", "deadline_utc": "2026-12-28T10:01:00Z"},
+        ).json()
+        t_del = client.post(
+            "/api/tasks",
+            headers=headers,
+            json={
+                "title": "Cancel subscription",
+                "deadline_utc": "2026-12-28T10:01:00Z",
+            },
+        ).json()
+
+        with app1.state.session_factory() as db:
+            db.add(
+                Notification(
+                    notification_id="ntf-1",
+                    task_id=t_comp["task_id"],
+                    deadline_utc="2026-12-28T10:01:00Z",
+                    read_at=None,
+                )
+            )
+            db.add(
+                Notification(
+                    notification_id="ntf-2",
+                    task_id=t_del["task_id"],
+                    deadline_utc="2026-12-28T10:01:00Z",
+                    read_at=None,
+                )
+            )
+            db.commit()
+
+        r_comp = client.post(
+            (f"/api/tasks/{t_comp['task_id']}/complete"), headers=headers
+        )
+        assert r_comp.status_code == 200
+        assert r_comp.json()["status"] == "Completed"
+        assert r_comp.json()["completed_at"] is not None
+
+        r_del = client.delete(f"/api/tasks/{t_del['task_id']}", headers=headers)
+        assert r_del.status_code == 200
+        assert r_del.json() == {"deleted": True, "task_id": t_del["task_id"]}
+
+        with app1.state.session_factory() as db:
+            assert db.execute(select(Notification)).scalars().all() == []
+
+    app2 = create_application(settings=settings, business_clock=clock)
+    with TestClient(app2) as client:
+        r_in = client.post(
+            "/api/auth/signin",
+            json={"email": "alice@example.test", "password": "PilotPass!123"},
+        )
+        headers = {"Authorization": f"Bearer {r_in.json()['access_token']}"}
+        all_tasks = client.get("/api/tasks?status=All", headers=headers).json()["tasks"]
+        assert len(all_tasks) == 1
+        assert all_tasks[0]["task_id"] == t_comp["task_id"]
+        assert all_tasks[0]["status"] == "Completed"
+        assert (
+            client.get((f"/api/tasks/{t_del['task_id']}"), headers=headers).status_code
+            == 404
+        )
+
+
+def test_complete_and_delete_enforce_owner_and_auth(tmp_path: Path) -> None:
+    clock = MutableBusinessClock(datetime(2026, 12, 28, 10, 0, 0, tzinfo=UTC))
+    app = create_application(settings=_make_settings(tmp_path), business_clock=clock)
+    with TestClient(app) as client:
+        headers_a = _signup_and_signin(client, "alice@example.test", "PilotPass!123")
+        headers_b = _signup_and_signin(client, "bob@example.test", "PilotPass!456")
+
+        created = client.post(
+            "/api/tasks",
+            headers=headers_a,
+            json={"title": "Private review", "deadline_utc": "2026-12-29T10:00:00Z"},
+        )
+        task_id = created.json()["task_id"]
+
+        assert (
+            client.post(f"/api/tasks/{task_id}/complete", headers=headers_b).status_code
+            == 403
+        )
+        assert (
+            client.delete((f"/api/tasks/{task_id}"), headers=headers_b).status_code
+            == 403
+        )
+        with TestClient(app) as anon_client:
+            assert anon_client.post(f"/api/tasks/{task_id}/complete").status_code == 401
+            assert anon_client.delete(f"/api/tasks/{task_id}").status_code == 401
+        assert (
+            client.post(
+                "/api/tasks/nonexistent/complete", headers=headers_a
+            ).status_code
+            == 404
+        )
+        assert (
+            client.delete("/api/tasks/nonexistent", headers=headers_a).status_code
+            == 404
+        )
+
+        current = client.get(f"/api/tasks/{task_id}", headers=headers_a).json()
+        assert current["status"] == "Open"
+        assert current["completed_at"] is None

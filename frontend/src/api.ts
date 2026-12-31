@@ -172,6 +172,34 @@ export async function updateTask(
   return data as TaskItem;
 }
 
+export async function completeTask(taskId: string): Promise<TaskItem> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/complete`, {
+    method: "POST",
+    credentials: "same-origin",
+  });
+  const data = await parseJsonSafe(res);
+  if (!res.ok) {
+    const err = extractError(data, "Unable to complete task");
+    throw new ApiRequestError(err.detail, res.status);
+  }
+  return data as TaskItem;
+}
+
+export async function deleteTask(
+  taskId: string,
+): Promise<{ deleted: boolean; task_id: string }> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
+    method: "DELETE",
+    credentials: "same-origin",
+  });
+  const data = await parseJsonSafe(res);
+  if (!res.ok) {
+    const err = extractError(data, "Unable to delete task");
+    throw new ApiRequestError(err.detail, res.status);
+  }
+  return data as { deleted: boolean; task_id: string };
+}
+
 export async function fetchNotificationsShell(): Promise<{
   notifications: unknown[];
   unread_count: number;

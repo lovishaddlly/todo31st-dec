@@ -17,13 +17,16 @@ from backend.core.v1.services.task_service import (
     TaskForbiddenError,
     TaskNotFoundError,
     TaskValidationError,
+    complete_task_for_owner,
     create_task_for_owner,
+    delete_task_for_owner,
     get_task_for_owner,
     list_tasks_for_owner,
     update_task_for_owner,
 )
 from backend.model.api.v1.schemas import (
     TaskCreateRequest,
+    TaskDeleteResponse,
     TaskItem,
     TaskListResponse,
     TaskUpdateRequest,
@@ -143,4 +146,55 @@ def update_task(
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={"detail": exc.detail, "field": exc.field},
+        )
+
+
+@router.post("/tasks/{task_id}/complete", response_model=TaskItem)
+def complete_task(
+    task_id: str,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    db: Annotated[OrmSession, Depends(get_db)],
+    business_clock: Annotated[BusinessClock, Depends(get_business_clock)],
+) -> TaskItem | JSONResponse:
+    try:
+        return complete_task_for_owner(
+            db,
+            task_id=task_id,
+            owner_account_id=principal.account.account_id,
+            now_utc=business_clock.now(),
+        )
+    except TaskNotFoundError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"detail": exc.detail},
+        )
+    except TaskForbiddenError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"detail": exc.detail},
+        )
+
+
+@router.delete("/tasks/{task_id}", response_model=TaskDeleteResponse)
+def delete_task(
+    task_id: str,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    db: Annotated[OrmSession, Depends(get_db)],
+) -> TaskDeleteResponse | JSONResponse:
+    try:
+        deleted_id = delete_task_for_owner(
+            db,
+            task_id=task_id,
+            owner_account_id=principal.account.account_id,
+        )
+        return TaskDeleteResponse(deleted=True, task_id=deleted_id)
+    except TaskNotFoundError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"detail": exc.detail},
+        )
+    except TaskForbiddenError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"detail": exc.detail},
         )

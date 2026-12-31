@@ -198,3 +198,32 @@ def update_task_for_owner(
     db.commit()
     db.refresh(task)
     return to_task_item(task, now_utc)
+
+
+def complete_task_for_owner(
+    db: OrmSession,
+    *,
+    task_id: str,
+    owner_account_id: str,
+    now_utc: datetime,
+) -> TaskItem:
+    task = _get_owned_task(db, task_id=task_id, owner_account_id=owner_account_id)
+    if task.completed_at is None:
+        task.completed_at = format_utc_iso(now_utc)
+    db.execute(delete(Notification).where(Notification.task_id == task.task_id))
+    db.commit()
+    db.refresh(task)
+    return to_task_item(task, now_utc)
+
+
+def delete_task_for_owner(
+    db: OrmSession,
+    *,
+    task_id: str,
+    owner_account_id: str,
+) -> str:
+    task = _get_owned_task(db, task_id=task_id, owner_account_id=owner_account_id)
+    db.execute(delete(Notification).where(Notification.task_id == task.task_id))
+    db.delete(task)
+    db.commit()
+    return task_id
