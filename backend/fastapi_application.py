@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.config.v1.settings import Settings, load_settings
 from backend.core.v1.api.auth import router as auth_router
 from backend.core.v1.api.health import router as health_router
+from backend.core.v1.api.tasks import router as tasks_router
 from backend.core.v1.api.tasks_notifications_guard import (
     router as tasks_notifications_guard_router,
 )
@@ -65,6 +66,7 @@ def create_application(
     app = FastAPI(title="Personal To-Do & Deadline Alert Web App", lifespan=lifespan)
     app.include_router(health_router)
     app.include_router(auth_router)
+    app.include_router(tasks_router)
     app.include_router(tasks_notifications_guard_router)
 
     assets_dir = FRONTEND_DIST_DIR / "assets"

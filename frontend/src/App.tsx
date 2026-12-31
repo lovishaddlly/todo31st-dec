@@ -3,12 +3,18 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ApiRequestError,
   type AuthSession,
+  type TaskItem,
+  createTask,
   fetchNotificationsShell,
   fetchSession,
-  fetchTasksShell,
+  fetchTasks,
+  formatLocalDeadline,
+  localInputToUtcIso,
   signIn,
   signOut,
   signUp,
+  toLocalDatetimeInputValue,
+  updateTask,
 } from "./api";
 
 type RoutePath = "/sign-in" | "/sign-up" | "/my-tasks";
@@ -117,7 +123,13 @@ export function App() {
   }
 
   if (route === "/my-tasks" && session !== null) {
-    return <MyTasksScreen session={session} onSignedOut={handleSignedOut} />;
+    return (
+      <MyTasksScreen
+        key={session.account_id}
+        session={session}
+        onSignedOut={handleSignedOut}
+      />
+    );
   }
 
   return (
@@ -418,6 +430,18 @@ function SignUpScreen({
   );
 }
 
+function statusBadgeTone(
+  status: TaskItem["status"],
+): "neutral" | "warning" | "success" {
+  if (status === "Overdue") {
+    return "warning";
+  }
+  if (status === "Completed") {
+    return "success";
+  }
+  return "neutral";
+}
+
 function MyTasksScreen({
   session,
   onSignedOut,
@@ -426,18 +450,65 @@ function MyTasksScreen({
   onSignedOut: () => void;
 }) {
   const [filter, setFilter] = useState<FilterStatus>("All");
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [signOutError, setSignOutError] = useState<string>("");
+
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState<string>("");
+  const [descriptionDraft, setDescriptionDraft] = useState<string>("");
+  const [deadlineDraft, setDeadlineDraft] = useState<string>("");
+  const [titleError, setTitleError] = useState<string>("");
+  const [deadlineError, setDeadlineError] = useState<string>("");
+  const [taskFormError, setTaskFormError] = useState<string>("");
+  const [taskSuccessMessage, setTaskSuccessMessage] = useState<string>("");
+  const [savingTask, setSavingTask] = useState<boolean>(false);
+
+  const clearFormErrors = useCallback(() => {
+    setTitleError("");
+    setDeadlineError("");
+    setTaskFormError("");
+    setTaskSuccessMessage("");
+  }, []);
+
+  const openCreateForm = useCallback(() => {
+    setEditingTaskId(null);
+    setTitleDraft("");
+    setDescriptionDraft("");
+    setDeadlineDraft("");
+    clearFormErrors();
+  }, [clearFormErrors]);
+
+  const openEditForm = useCallback(
+    (task: TaskItem) => {
+      setEditingTaskId(task.task_id);
+      setTitleDraft(task.title);
+      setDescriptionDraft(task.description ?? "");
+      setDeadlineDraft(toLocalDatetimeInputValue(task.deadline_utc));
+      clearFormErrors();
+    },
+    [clearFormErrors],
+  );
+
+  const refreshData = useCallback(async () => {
+    const [taskData, notifData] = await Promise.all([
+      fetchTasks(filter),
+      fetchNotificationsShell(),
+    ]);
+    setTasks(taskData.tasks);
+    setUnreadCount(notifData.unread_count);
+  }, [filter]);
 
   useEffect(() => {
     let cancelled = false;
     const runPoll = async () => {
       try {
-        const [, notifData] = await Promise.all([
-          fetchTasksShell(),
+        const [taskData, notifData] = await Promise.all([
+          fetchTasks(filter),
           fetchNotificationsShell(),
         ]);
         if (!cancelled) {
+          setTasks(taskData.tasks);
           setUnreadCount(notifData.unread_count);
         }
       } catch (err) {
@@ -457,12 +528,61 @@ function MyTasksScreen({
       window.clearTimeout(initialTimer);
       window.clearInterval(timer);
     };
-  }, [onSignedOut]);
+  }, [filter, onSignedOut]);
+
+  const handleTaskSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    clearFormErrors();
+    setSavingTask(true);
+    try {
+      const deadlineUtc = localInputToUtcIso(deadlineDraft);
+      const payload = {
+        title: titleDraft,
+        description: descriptionDraft.trim() ? descriptionDraft : null,
+        deadline_utc: deadlineUtc,
+      };
+      if (editingTaskId !== null) {
+        await updateTask(editingTaskId, payload);
+        setEditingTaskId(null);
+        setTitleDraft("");
+        setDescriptionDraft("");
+        setDeadlineDraft("");
+        setTaskSuccessMessage("Task updated.");
+      } else {
+        await createTask(payload);
+        setTitleDraft("");
+        setDescriptionDraft("");
+        setDeadlineDraft("");
+        setTaskSuccessMessage("Task created.");
+      }
+      await refreshData();
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        if (err.status === 401) {
+          onSignedOut();
+          return;
+        }
+        if (err.field === "title") {
+          setTitleError(err.message);
+        } else if (err.field === "deadline") {
+          setDeadlineError(err.message);
+        } else {
+          setTaskFormError(err.message);
+        }
+      } else {
+        setTaskFormError("Unable to save task. Please try again.");
+      }
+    } finally {
+      setSavingTask(false);
+    }
+  };
 
   const handleSignOutClick = async () => {
     setSignOutError("");
     try {
       await signOut();
+      openCreateForm();
+      setTasks([]);
       onSignedOut();
     } catch (err) {
       if (err instanceof ApiRequestError) {
@@ -505,6 +625,7 @@ function MyTasksScreen({
             type="button"
             className="btn btn-primary"
             data-action="open-create-task"
+            onClick={openCreateForm}
           >
             New Task
           </button>
@@ -540,32 +661,177 @@ function MyTasksScreen({
               )}
             </div>
             <div data-task-list>
-              <div className="empty-state" data-empty-tasks>
-                <strong>No tasks yet</strong>
-                <p>Your personal task list is empty.</p>
-              </div>
+              {tasks.length === 0 ? (
+                <div className="empty-state" data-empty-tasks>
+                  <strong>No tasks yet</strong>
+                  <p>Your personal task list is empty.</p>
+                </div>
+              ) : (
+                <ul className="task-list">
+                  {tasks.map((task) => (
+                    <li
+                      key={task.task_id}
+                      className={`task-row${editingTaskId === task.task_id ? " is-editing" : ""}`}
+                      data-task-id={task.task_id}
+                      data-task-title={task.title}
+                    >
+                      <div className="task-row-top">
+                        <div>
+                          <div className="task-title" data-task-title>
+                            {task.title}
+                          </div>
+                          {task.description ? (
+                            <p className="task-desc" data-task-description>
+                              {task.description}
+                            </p>
+                          ) : null}
+                        </div>
+                        <span
+                          className="badge"
+                          data-task-status
+                          data-tone={statusBadgeTone(task.status)}
+                        >
+                          {task.status}
+                        </span>
+                      </div>
+                      <div className="task-meta">
+                        <span className="task-deadline mono" data-task-deadline>
+                          {formatLocalDeadline(task.deadline_utc)}
+                        </span>
+                        <div className="task-actions">
+                          {task.status !== "Completed" ? (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              data-action="edit"
+                              onClick={() => {
+                                openEditForm(task);
+                              }}
+                            >
+                              Edit
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </section>
 
-          <aside
-            className="panel-rail"
-            data-notifications-panel
-            aria-label="Deadline alerts"
-          >
-            <div className="panel-head">
-              <h2>Deadline Alerts</h2>
-              <span className="unread-pill">
-                Unread:{" "}
-                <span className="mono" data-unread-count>
-                  {String(unreadCount)}
+          <div className="stack-right">
+            <section
+              className="panel"
+              aria-label="Task form"
+              data-editing-task-id={editingTaskId ?? undefined}
+            >
+              <div className="panel-head">
+                <h2>{editingTaskId !== null ? "Edit Task" : "Create Task"}</h2>
+              </div>
+
+              {taskSuccessMessage ? (
+                <div className="feedback" data-feedback="success" role="status">
+                  {taskSuccessMessage}
+                </div>
+              ) : null}
+
+              <div
+                className="feedback"
+                data-feedback="error"
+                data-form-error
+                role="alert"
+              >
+                {taskFormError}
+              </div>
+
+              <form onSubmit={(e) => void handleTaskSubmit(e)} noValidate>
+                <div className="field">
+                  <label htmlFor="task-title">Title</label>
+                  <input
+                    id="task-title"
+                    name="title"
+                    type="text"
+                    value={titleDraft}
+                    onChange={(e) => {
+                      setTitleDraft(e.target.value);
+                    }}
+                    aria-invalid={titleError ? "true" : undefined}
+                  />
+                  <span className="field-error" data-field-error="title">
+                    {titleError}
+                  </span>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="task-description">Description</label>
+                  <textarea
+                    id="task-description"
+                    name="description"
+                    rows={3}
+                    value={descriptionDraft}
+                    onChange={(e) => {
+                      setDescriptionDraft(e.target.value);
+                    }}
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="task-deadline">Deadline (Local Time)</label>
+                  <input
+                    id="task-deadline"
+                    name="deadline"
+                    type="datetime-local"
+                    step="1"
+                    value={deadlineDraft}
+                    onChange={(e) => {
+                      setDeadlineDraft(e.target.value);
+                    }}
+                    aria-invalid={deadlineError ? "true" : undefined}
+                  />
+                  <span className="field-error" data-field-error="deadline">
+                    {deadlineError}
+                  </span>
+                </div>
+
+                <div className="btn-row">
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    data-action="save-task"
+                    disabled={savingTask}
+                  >
+                    {savingTask ? "Saving..." : "Save Task"}
+                  </button>
+                  {editingTaskId !== null ? (
+                    <button type="button" className="btn" onClick={openCreateForm}>
+                      Cancel
+                    </button>
+                  ) : null}
+                </div>
+              </form>
+            </section>
+
+            <aside
+              className="panel-rail"
+              data-notifications-panel
+              aria-label="Deadline alerts"
+            >
+              <div className="panel-head">
+                <h2>Deadline Alerts</h2>
+                <span className="unread-pill">
+                  Unread:{" "}
+                  <span className="mono" data-unread-count>
+                    {String(unreadCount)}
+                  </span>
                 </span>
-              </span>
-            </div>
-            <div className="empty-state" data-empty-notifications>
-              <strong>No alerts</strong>
-              <p>You have no overdue deadline notifications.</p>
-            </div>
-          </aside>
+              </div>
+              <div className="empty-state" data-empty-notifications>
+                <strong>No alerts</strong>
+                <p>You have no overdue deadline notifications.</p>
+              </div>
+            </aside>
+          </div>
         </div>
       </main>
     </div>

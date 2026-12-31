@@ -192,6 +192,12 @@ body {
   }
 }
 
+.stack-right {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
 .panel {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -251,6 +257,98 @@ body {
   color: var(--accent-ink);
 }
 
+.task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.task-row {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.task-row.is-editing {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.task-row-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.task-title {
+  font-weight: 600;
+  font-size: 0.9875rem;
+  color: var(--ink);
+}
+
+.task-desc {
+  margin: 2px 0 0;
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+}
+
+.task-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.task-deadline {
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+[data-tone="warning"] {
+  background: var(--tone-warning-bg);
+  color: var(--tone-warning-ink);
+}
+
+[data-tone="success"] {
+  background: var(--tone-success-bg);
+  color: var(--tone-success-ink);
+}
+
+[data-tone="neutral"] {
+  background: var(--surface-subtle);
+  color: var(--ink-muted);
+}
+
 .unread-pill {
   display: inline-flex;
   align-items: center;
@@ -276,7 +374,8 @@ body {
   color: var(--ink);
 }
 
-.field input {
+.field input,
+.field textarea {
   width: 100%;
   padding: 9px 11px;
   border: 1px solid var(--border);
@@ -287,7 +386,8 @@ body {
   color: var(--ink);
 }
 
-.field input:focus {
+.field input:focus,
+.field textarea:focus {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
   border-color: var(--accent);
